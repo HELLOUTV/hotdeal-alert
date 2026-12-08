@@ -204,6 +204,7 @@ def warn_inactive(state):
 def run_once():
     config = load_config()
     state = load_state()
+    tg.check_connection()
     tg.handle_commands(state, config)
     alerts = []
     check_community(config, state, alerts)

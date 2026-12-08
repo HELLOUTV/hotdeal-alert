@@ -29,11 +29,35 @@ def send(text, preview=False):
             print("[telegram 미설정]\n" + text)
         return
     try:
-        session.post(f"{API}/sendMessage", timeout=20, data={
+        r = session.post(f"{API}/sendMessage", timeout=20, data={
             "chat_id": CHAT_ID, "text": text, "parse_mode": "HTML",
             "disable_web_page_preview": "false" if preview else "true"})
+        res = r.json()
+        if not res.get("ok"):
+            # 401 Unauthorized = 토큰 틀림, 400 chat not found = 채팅 ID 틀림(또는 봇에게 먼저 말 안 걸었음)
+            print(f"텔레그램 전송 실패: {res.get('error_code')} {res.get('description')}")
     except Exception as e:
-        print("텔레그램 전송 실패:", e)
+        # 예외 메시지엔 토큰이 든 URL이 섞일 수 있어 종류만 출력
+        print("텔레그램 전송 실패:", type(e).__name__)
+
+
+def check_connection():
+    """토큰·채팅 ID가 맞는지 확인해 로그에 남김 (메시지는 안 보냄)."""
+    if not TOKEN or not CHAT_ID:
+        print("텔레그램: 토큰 또는 채팅 ID 없음")
+        return
+    try:
+        me = session.get(f"{API}/getMe", timeout=20).json()
+        if not me.get("ok"):
+            print(f"텔레그램 토큰 오류: {me.get('error_code')} {me.get('description')}")
+            return
+        chat = session.get(f"{API}/getChat", timeout=20, params={"chat_id": CHAT_ID}).json()
+        if chat.get("ok"):
+            print("텔레그램 연결 정상 (토큰·채팅 ID 확인됨)")
+        else:
+            print(f"텔레그램 채팅 ID 오류: {chat.get('error_code')} {chat.get('description')}")
+    except Exception as e:
+        print("텔레그램 확인 실패:", type(e).__name__)
 
 
 def esc(s):
@@ -47,9 +71,13 @@ def handle_commands(state, config):
     try:
         r = session.get(f"{API}/getUpdates", timeout=20,
                         params={"offset": state.get("tg_offset", 0), "timeout": 0})
-        updates = r.json().get("result", [])
+        res = r.json()
+        if not res.get("ok"):
+            print(f"getUpdates 실패: {res.get('error_code')} {res.get('description')}")
+            return
+        updates = res.get("result", [])
     except Exception as e:
-        print("getUpdates 실패:", e)
+        print("getUpdates 실패:", type(e).__name__)
         return
     for u in updates:
         state["tg_offset"] = u["update_id"] + 1
