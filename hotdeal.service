@@ -1,0 +1,16 @@
+# 오라클 클라우드 등 리눅스 서버에서 24시간 실행용 (systemd)
+# 설치: sudo cp hotdeal.service /etc/systemd/system/ && sudo systemctl enable --now hotdeal
+[Unit]
+Description=Hotdeal Alert Bot
+After=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/hotdeal-alert
+EnvironmentFile=/home/ubuntu/hotdeal-alert/.env
+ExecStart=/home/ubuntu/hotdeal-alert/venv/bin/python main.py --loop
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

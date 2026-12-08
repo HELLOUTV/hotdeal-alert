@@ -1,0 +1,77 @@
+# ─────────────────────────────────────────────
+#  핫딜 알림 설정
+#  텔레그램 토큰/채팅ID는 여기 적지 말고 환경변수(또는 GitHub Secrets)로!
+#    TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, KEEPA_KEY(선택)
+# ─────────────────────────────────────────────
+
+# 카테고리에 안 걸릴 때 쓰는 기본 할인 기준(%)
+default_min_discount: 20
+
+# 카테고리별 키워드와 할인 기준. 제목에 키워드가 하나라도 있으면 그 카테고리.
+#  - 위에서부터 차례로 검사. exclude 단어가 제목에 있으면 그 카테고리는 건너뛰고 다음으로.
+#  - 영문 키워드는 단어 단위로만 맞춤 (TV ≠ TVING, Monitor ≠ Monitoring)
+# (텔레그램에서 /setcat 게임 25 처럼 기준만 바꿀 수도 있음)
+categories:
+  게임:
+    keywords: [PS5, 플스, 플레이스테이션, 닌텐도, 스위치, Switch, 엑스박스, Xbox, 스팀, Steam, 게임, 타이틀, 듀얼센스, PlayStation, Nintendo]
+    exclude: [게이밍]            # 게이밍 마우스·의자 등은 다른 카테고리로
+    min_discount: 20
+  PC부품:
+    # '램'은 프로그램·램프에, '파워'는 파워뱅크에 걸려서 더 구체적인 단어로 바꿈
+    keywords: [그래픽카드, 지포스, RTX, 라데온, SSD, NVMe, DDR4, DDR5, RAM, CPU, 라이젠, Ryzen, 인텔, 메인보드,
+               파워서플라이, PSU, 모니터, GPU, Monitor, 마우스, 키보드, 커세어, Corsair, 로지텍, Logitech, 쿨러]
+    exclude: [노트북, Laptop, 파워뱅크, 보조배터리, Power Bank, 모니터링, 앱]
+    min_discount: 20
+  전자기기:
+    keywords: [아이폰, 아이패드, 맥북, 에어팟, 애플워치, 갤럭시, 버즈, 노트북, 태블릿, 이어폰, 헤드폰, iPhone, iPad, MacBook, AirPods, Galaxy, Laptop, Headphones,
+               파워뱅크, 보조배터리, Power Bank]
+    exclude: [백팩, 가방, 파우치, 슬리브, Backpack]
+    min_discount: 20
+  가전:
+    keywords: [TV, 로봇청소기, 청소기, 에어프라이어, 냉장고, 세탁기, 건조기, 공기청정기, 다이슨, Dyson]
+    exclude: [TV Show, TV Series, 드라마, Blu-ray, 블루레이, DVD]
+    min_discount: 20
+  생활/식품:
+    keywords: [생수, 라면, 커피, 세제, 휴지, 기저귀, 샴푸, 치약]
+    min_discount: 20
+
+# 카테고리에 안 걸린 글도 알릴지 (true면 기본 기준 적용)
+alert_uncategorized: false
+
+# 제목에 이 단어가 있으면 무시
+exclude_keywords: [중고, 렌탈, 품절, 종료, 마감, 리퍼]
+
+# ── 핫딜 커뮤니티 ──
+community:
+  enabled: true
+  # 커뮤니티 글 제목에 할인율(%)이 안 적혀 있는 경우가 많음.
+  # true  = 키워드만 맞으면 알림 (할인율 표시가 있으면 기준 검사)
+  # false = 할인율이 확인된 글만 알림
+  alert_without_discount: true
+  sources:
+    ppomppu: true            # 뽐뿌 (국내)
+    ppomppu_overseas: true   # 해외뽐뿌
+    ruliweb: true            # 루리웹 핫딜
+    quasarzone: false        # 퀘이사존 지름/할인정보 (2026-12 확인: 봇 접근 403 차단이라 꺼 둠)
+    clien: true              # 클리앙 알뜰구매
+    slickdeals: true         # Slickdeals (미국)
+
+# ── 내가 등록한 상품 가격 추적 ──
+# 텔레그램 /add 로도 추가 가능 (그쪽이 편함)
+tracked:
+  enabled: true
+  items: []
+  #  - url: https://www.amazon.com/dp/B0XXXXXXX
+  #    category: 게임
+  #    target_price: 300     # 이 가격 이하면 할인율 상관없이 알림 (선택)
+
+# ── Keepa (아마존 가격 이력, 유료 API 키 필요) ──
+keepa:
+  enabled: true      # KEEPA_KEY 환경변수가 없으면 자동으로 건너뜀
+  items: []
+  #  - asin: B0XXXXXXX
+  #    domain: com    # com, co.jp, de, co.uk ...
+  #    category: PC부품
+
+# 서버에서 --loop로 돌릴 때 확인 간격(초)
+loop_interval_sec: 300
