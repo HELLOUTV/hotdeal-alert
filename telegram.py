@@ -22,7 +22,11 @@ HELP = """<b>핫딜 알림봇 명령어</b>
 
 def send(text, preview=False):
     if not TOKEN or not CHAT_ID:
-        print("[telegram 미설정]\n" + text)
+        if os.environ.get("GITHUB_ACTIONS"):
+            # 공개 로그에 등록 상품 링크가 남지 않도록 내용은 생략
+            print("[telegram 미설정] 알림 1건 (공개 로그라 내용 생략)")
+        else:
+            print("[telegram 미설정]\n" + text)
         return
     try:
         session.post(f"{API}/sendMessage", timeout=20, data={

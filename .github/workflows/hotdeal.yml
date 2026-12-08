@@ -5,8 +5,10 @@ on:
     - cron: "*/10 * * * *"   # 10분마다 (GitHub 사정으로 몇 분씩 밀릴 수 있음)
   workflow_dispatch:          # Actions 탭에서 수동 실행 버튼
 
+# 기록(state.json)은 저장소에 커밋하지 않고 Actions 캐시에 보관 → 공개 저장소에서도 안 보임
 permissions:
-  contents: write             # state.json 저장(커밋)용
+  contents: read
+  actions: write              # 캐시 저장용
 
 concurrency:
   group: hotdeal
@@ -23,17 +25,27 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+
+      - name: 이전 기록 불러오기
+        uses: actions/cache/restore@v4
+        with:
+          path: state.json
+          key: hotdeal-state-${{ github.run_id }}
+          restore-keys: hotdeal-state-
+
       - name: 핫딜 확인
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           KEEPA_KEY: ${{ secrets.KEEPA_KEY }}
-        run: python main.py
-      - name: 상태 저장
         run: |
-          git config user.name "hotdeal-bot"
-          git config user.email "hotdeal-bot@users.noreply.github.com"
-          git add state.json
-          git diff --cached --quiet || git commit -m "state update [skip ci]"
-          git pull --rebase -X theirs || true
-          git push
+          # 공개 저장소는 60일간 커밋이 없으면 예약 실행이 꺼지므로, 마지막 커밋 시각을 넘겨 미리 경고
+          export LAST_COMMIT_TS=$(git log -1 --format=%ct)
+          python main.py
+
+      - name: 기록 저장
+        if: always() && hashFiles('state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state.json
+          key: hotdeal-state-${{ github.run_id }}

@@ -22,6 +22,21 @@ STATE_FILE = os.path.join(BASE, "state.json")
 KST = timezone(timedelta(hours=9))
 MAX_SEEN = 1500          # 소스별로 기억할 글 수
 HISTORY_DAYS = 60        # 가격 이력 보관 기간
+# GitHub Actions 로그는 공개 저장소면 누구나 볼 수 있어서, 거기선 등록 상품 링크를 로그에 안 남김
+PUBLIC_LOG = bool(os.environ.get("GITHUB_ACTIONS"))
+INACTIVE_WARN_DAYS = 50  # 공개 저장소 예약 실행은 커밋 없이 60일 지나면 꺼짐 → 그 전에 경고
+
+
+def _label(item, idx):
+    """로그용 상품 이름. 공개 로그에선 번호만."""
+    if PUBLIC_LOG:
+        return f"추적상품 {idx}번"
+    return item.get("url") or item.get("asin")
+
+
+def _err(e):
+    """예외 메시지에 URL이 들어갈 수 있어서 공개 로그에선 종류만."""
+    return type(e).__name__ if PUBLIC_LOG else str(e)
 
 
 def load_config():
@@ -115,7 +130,7 @@ def check_prices(config, state, alerts):
     prices = state.setdefault("prices", {})
     ov = state.get("overrides", {})
     now = time.time()
-    for item in _tracked_items(config, state):
+    for idx, item in enumerate(_tracked_items(config, state), 1):
         try:
             if item["type"] == "keepa":
                 key = f"keepa:{item['asin']}"
@@ -127,14 +142,14 @@ def check_prices(config, state, alerts):
                 d["url"] = item["url"]
                 ref_hint, cur_sym = d["list_price"], d.get("currency", "")
         except Exception as e:
-            print(f"[가격] {item.get('url') or item.get('asin')}: {e}")
+            print(f"[가격] {_label(item, idx)}: {_err(e)}")
             continue
 
         rec = prices.setdefault(key, {"history": []})
         rec["title"] = d["title"]
         # 통화가 바뀌면(예: PC에선 원화, GitHub 서버에선 달러) 예전 기록과 비교하면 안 되므로 초기화
         if cur_sym and rec.get("currency") and rec["currency"] != cur_sym:
-            print(f"[가격] {key}: 통화 변경 {rec['currency']} → {cur_sym}, 기록 초기화")
+            print(f"[가격] {_label(item, idx)}: 통화 변경 {rec['currency']} → {cur_sym}, 기록 초기화")
             rec["history"] = []
             rec.pop("alerted_price", None)
         if cur_sym:
@@ -169,6 +184,23 @@ def check_prices(config, state, alerts):
             rec.pop("alerted_price", None)  # 가격이 다시 오르면 다음 할인 때 또 알림
 
 
+def warn_inactive(state):
+    """공개 저장소의 예약 실행은 커밋 없이 60일이 지나면 GitHub가 꺼 버림. 50일쯤 한 번 알려줌."""
+    ts = os.environ.get("LAST_COMMIT_TS")
+    if not ts or not ts.isdigit():
+        return
+    days = (time.time() - int(ts)) / 86400
+    if days < INACTIVE_WARN_DAYS:
+        state.pop("inactive_warned", None)
+        return
+    if state.get("inactive_warned") == ts:
+        return
+    state["inactive_warned"] = ts
+    tg.send(f"⚠️ 저장소에 {days:.0f}일째 커밋이 없어요. 60일이 되면 GitHub가 자동 실행을 멈춥니다.\n"
+            "GitHub 저장소에서 아무 파일이나 조금 고쳐 커밋해 주세요 (예: README 한 줄 수정).\n"
+            "이미 멈췄다면 Actions 탭에서 'Enable workflow'를 누르면 다시 켜져요.")
+
+
 def run_once():
     config = load_config()
     state = load_state()
@@ -177,6 +209,7 @@ def run_once():
     check_community(config, state, alerts)
     check_prices(config, state, alerts)
     state["last_run"] = datetime.now(KST).isoformat(timespec="seconds")
+    warn_inactive(state)
     if state.get("paused"):
         print(f"일시정지 중 — 알림 {len(alerts)}건 생략")
     else:
