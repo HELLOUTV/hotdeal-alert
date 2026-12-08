@@ -5,10 +5,11 @@ on:
     - cron: "*/10 * * * *"   # 10분마다 (GitHub 사정으로 몇 분씩 밀릴 수 있음)
   workflow_dispatch:          # Actions 탭에서 수동 실행 버튼
 
-# 기록(state.json)은 저장소에 커밋하지 않고 Actions 캐시에 보관 → 공개 저장소에서도 안 보임
+# 기록(state.json)은 저장소에 커밋하지 않고, STATE_KEY 로 암호화해서 Actions 캐시에 보관.
+# 공개 저장소라 남이 PR로 캐시를 가져가도 키가 없으면 내용을 못 읽음.
+# 캐시 저장은 러너 자체 토큰을 쓰므로 GITHUB_TOKEN 권한은 읽기만 줌.
 permissions:
   contents: read
-  actions: write              # 캐시 저장용
 
 concurrency:
   group: hotdeal
@@ -19,19 +20,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # 액션은 태그 대신 커밋 SHA로 고정 (태그가 바뀌어도 영향 없게). 업데이트는 Dependabot이 PR로 알려줌.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false   # 이후 단계(설치한 패키지 등)가 GitHub 토큰을 쓰지 못하게
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+          cache-dependency-path: requirements.txt
+      # 버전·해시가 고정된 패키지만 설치 (PyPI에 악성 새 버전이 올라와도 설치 안 됨)
+      - run: pip install --require-hashes --no-deps -r requirements.txt
 
       - name: 이전 기록 불러오기
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: state.json
-          key: hotdeal-state-${{ github.run_id }}
-          restore-keys: hotdeal-state-
+          path: state.json.enc
+          key: hotdeal-state-enc-${{ github.run_id }}
+          restore-keys: hotdeal-state-enc-
+
+      - name: 기록 복호화
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ -z "$STATE_KEY" ]; then echo "::error::STATE_KEY 시크릿이 없어요"; exit 1; fi
+          if [ -f state.json.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:STATE_KEY \
+              -in state.json.enc -out state.json || { echo "기록 복호화 실패 → 새로 시작"; rm -f state.json; }
+            rm -f state.json.enc
+          fi
 
       - name: 핫딜 확인
         env:
@@ -43,9 +60,19 @@ jobs:
           export LAST_COMMIT_TS=$(git log -1 --format=%ct)
           python main.py
 
+      - name: 기록 암호화
+        if: always()
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ ! -f state.json ] || [ -z "$STATE_KEY" ]; then exit 0; fi
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:STATE_KEY \
+            -in state.json -out state.json.enc
+          rm -f state.json state.json.tmp   # 평문은 남기지 않음
+
       - name: 기록 저장
-        if: always() && hashFiles('state.json') != ''
-        uses: actions/cache/save@v4
+        if: always() && hashFiles('state.json.enc') != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: state.json
-          key: hotdeal-state-${{ github.run_id }}
+          path: state.json.enc
+          key: hotdeal-state-enc-${{ github.run_id }}

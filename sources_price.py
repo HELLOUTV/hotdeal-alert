@@ -3,7 +3,8 @@ import json
 import re
 import os
 from bs4 import BeautifulSoup
-from common import fetch, parse_price, parse_currency, session
+import requests
+from common import safe_fetch, parse_price, parse_currency, session
 
 # 사이트별 (현재가 셀렉터들, 정가 셀렉터들)
 SITE_SELECTORS = {
@@ -78,7 +79,8 @@ def _jsonld_currency(soup):
 
 def scrape_product(url):
     """{'price', 'list_price', 'title'} 반환. 실패하면 예외."""
-    soup = BeautifulSoup(fetch(url).text, "lxml")
+    # 사용자가 준 링크라 내부망 주소·과대 응답을 막는 safe_fetch 사용
+    soup = BeautifulSoup(safe_fetch(url).text, "lxml")
     cur_sels, list_sels = [], []
     for k, (c, l) in SITE_SELECTORS.items():
         if k in url:
@@ -111,9 +113,14 @@ def keepa_product(asin, domain="com"):
     key = os.environ.get("KEEPA_KEY")
     if not key:
         raise RuntimeError("KEEPA_KEY 없음")
-    r = session.get("https://api.keepa.com/product", timeout=30, params={
-        "key": key, "domain": KEEPA_DOMAINS.get(domain, 1), "asin": asin, "stats": 90})
-    r.raise_for_status()
+    try:
+        r = session.get("https://api.keepa.com/product", timeout=30, params={
+            "key": key, "domain": KEEPA_DOMAINS.get(domain, 1), "asin": asin, "stats": 90})
+        r.raise_for_status()
+    except requests.RequestException as e:
+        # requests 오류 메시지엔 ?key=<키> 가 든 URL이 들어가므로 키 없이 다시 던짐
+        code = getattr(getattr(e, "response", None), "status_code", "")
+        raise RuntimeError(f"Keepa 요청 실패: {type(e).__name__} {code}".strip()) from None
     prods = r.json().get("products") or []
     if not prods:
         raise ValueError("Keepa에 상품 없음")

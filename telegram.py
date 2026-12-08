@@ -1,8 +1,9 @@
 """텔레그램 알림 보내기 + 명령어 처리."""
 import html
+import math
 import os
 import re
-from common import session
+from common import session, check_public_url, UnsafeURL, scrub
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", ""))
@@ -64,21 +65,44 @@ def esc(s):
     return html.escape(str(s))
 
 
+MAX_TRACKED = 50          # 추적 상품 상한 (많으면 한 번 실행이 8분 제한을 넘김)
+TG_LIMIT = 4000           # 텔레그램 메시지 최대 4096자
+
+
+def send_long(lines):
+    """줄 목록을 4096자 제한에 맞게 나눠 보냄."""
+    buf = ""
+    for ln in lines:
+        if buf and len(buf) + len(ln) + 1 > TG_LIMIT:
+            send(buf)
+            buf = ""
+        buf = (buf + "\n" + ln) if buf else ln[:TG_LIMIT]
+    if buf:
+        send(buf)
+
+
 def handle_commands(state, config):
     """쌓인 명령어를 읽어서 처리. Actions처럼 한 번씩 실행돼도 동작함."""
     if not TOKEN:
         return
-    try:
-        r = session.get(f"{API}/getUpdates", timeout=20,
-                        params={"offset": state.get("tg_offset", 0), "timeout": 0})
-        res = r.json()
-        if not res.get("ok"):
-            print(f"getUpdates 실패: {res.get('error_code')} {res.get('description')}")
-            return
-        updates = res.get("result", [])
-    except Exception as e:
-        print("getUpdates 실패:", type(e).__name__)
-        return
+    # 한 번에 최대 100건씩 오므로, 스팸이 쌓여도 내 명령이 밀리지 않게 빌 때까지 반복 (최대 10번)
+    updates = []
+    for _ in range(10):
+        try:
+            r = session.get(f"{API}/getUpdates", timeout=20,
+                            params={"offset": state.get("tg_offset", 0), "timeout": 0})
+            res = r.json()
+            if not res.get("ok"):
+                print(f"getUpdates 실패: {res.get('error_code')} {res.get('description')}")
+                break
+            batch = res.get("result", [])
+        except Exception as e:
+            print("getUpdates 실패:", type(e).__name__)
+            break
+        if not batch:
+            break
+        updates.extend(batch)
+        state["tg_offset"] = batch[-1]["update_id"] + 1
     for u in updates:
         state["tg_offset"] = u["update_id"] + 1
         msg = u.get("message") or {}
@@ -89,7 +113,7 @@ def handle_commands(state, config):
             try:
                 _run(text, state, config)
             except Exception as e:
-                send(f"⚠️ 명령 처리 오류: {esc(e)}")
+                send(f"⚠️ 명령 처리 오류: {esc(scrub(e))}")
 
 
 def _run(text, state, config):
@@ -110,6 +134,12 @@ def _run(text, state, config):
         rest = [a for a in args if a != url]
         target = next((float(a.replace(",", "")) for a in rest if re.fullmatch(r"[\d,.]+", a)), None)
         cat = next((a for a in rest if not re.fullmatch(r"[\d,.]+", a)), None)
+        if len(tracked) >= MAX_TRACKED:
+            return send(f"추적은 최대 {MAX_TRACKED}개까지예요. /del 로 지운 뒤 추가하세요.")
+        try:
+            check_public_url(url)
+        except UnsafeURL as e:
+            return send(f"⚠️ 등록 불가: {esc(e)}")
         tracked.append({"type": "url", "url": url, "category": cat, "target_price": target})
         send(f"➕ 추적 등록 ({len(tracked)}번)\n{esc(url)}\n카테고리: {esc(cat or '기본')}"
              + (f"\n목표가: {target:,.0f}" if target else "") + "\n다음 확인 때 첫 가격을 기록합니다.")
@@ -117,10 +147,14 @@ def _run(text, state, config):
         if not args:
             return send("사용법: /keepa ASIN [com|co.jp|de] [카테고리]")
         asin = args[0].upper()
+        if not re.fullmatch(r"[A-Z0-9]{10}", asin):
+            return send("ASIN은 영문·숫자 10자리예요. 예: /keepa B0D4NLSP87")
+        if len(tracked) >= MAX_TRACKED:
+            return send(f"추적은 최대 {MAX_TRACKED}개까지예요. /del 로 지운 뒤 추가하세요.")
         dom = next((a for a in args[1:] if a in ("com", "co.jp", "de", "co.uk", "fr", "it", "es", "ca")), "com")
         cat = next((a for a in args[1:] if a != dom), None)
         tracked.append({"type": "keepa", "asin": asin, "domain": dom, "category": cat})
-        send(f"➕ Keepa 추적 등록 ({len(tracked)}번): {asin} (amazon.{dom})")
+        send(f"➕ Keepa 추적 등록 ({len(tracked)}번): {esc(asin)} (amazon.{esc(dom)})")
     elif cmd == "/list":
         if not tracked:
             return send("추적 중인 상품이 없어요. /add 로 등록하세요.")
@@ -133,14 +167,16 @@ def _run(text, state, config):
             name = h.get("title") or key
             lines.append(f"{i}. {esc(name[:50])}\n   현재 {esc(h.get('currency', ''))}{last:,.0f} / {esc(t.get('category') or '기본')}"
                          if last else f"{i}. {esc(name[:60])} (아직 미확인)")
-        send("\n".join(lines))
+        send_long(lines)
     elif cmd == "/del":
         try:
             i = int(args[0]) - 1
-            t = tracked.pop(i)
-            send(f"🗑 삭제: {esc(t.get('url') or t.get('asin'))}")
-        except Exception:
-            send("사용법: /del 번호  (/list 로 번호 확인)")
+        except (IndexError, ValueError):
+            return send("사용법: /del 번호  (/list 로 번호 확인)")
+        if not 0 <= i < len(tracked):   # /del 0, /del -1 이 뒤에서부터 지우던 버그 방지
+            return send(f"1~{len(tracked)} 사이 번호를 주세요. (/list 로 번호 확인)")
+        t = tracked.pop(i)
+        send(f"🗑 삭제: {esc(t.get('url') or t.get('asin'))}")
     elif cmd == "/cat":
         lines = ["<b>카테고리별 할인 기준</b>"]
         for name, c in (config.get("categories") or {}).items():
@@ -150,7 +186,13 @@ def _run(text, state, config):
     elif cmd == "/setcat":
         if len(args) < 2:
             return send("사용법: /setcat 카테고리 퍼센트")
-        name, pct = " ".join(args[:-1]), float(args[-1].rstrip("%"))
+        name = " ".join(args[:-1])
+        try:
+            pct = float(args[-1].rstrip("%"))
+        except ValueError:
+            pct = float("nan")
+        if not (math.isfinite(pct) and 0 <= pct <= 100):   # nan·inf·음수 거부
+            return send("퍼센트는 0~100 사이 숫자로 주세요. 예: /setcat 게임 25")
         key = "_default" if name in ("기본", "default") else name
         if key != "_default" and name not in (config.get("categories") or {}):
             return send(f"'{esc(name)}' 카테고리가 없어요. 새 카테고리는 config.yaml 에서 추가하세요.")

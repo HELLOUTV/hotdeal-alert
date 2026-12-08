@@ -13,7 +13,7 @@ from datetime import datetime, timezone, timedelta
 import yaml
 
 import telegram as tg
-from common import categorize, threshold_for, excluded, discount_from_title, price_from_title
+from common import categorize, threshold_for, excluded, discount_from_title, price_from_title, scrub
 from sources_community import SOURCES
 from sources_price import scrape_product, keepa_product
 
@@ -35,8 +35,8 @@ def _label(item, idx):
 
 
 def _err(e):
-    """예외 메시지에 URL이 들어갈 수 있어서 공개 로그에선 종류만."""
-    return type(e).__name__ if PUBLIC_LOG else str(e)
+    """예외 메시지에 URL·키가 들어갈 수 있음. 공개 로그에선 종류만, 그 외엔 비밀값을 가린 메시지."""
+    return type(e).__name__ if PUBLIC_LOG else scrub(e)
 
 
 def load_config():
@@ -72,7 +72,7 @@ def check_community(config, state, alerts):
         try:
             posts = SOURCES[key]()
         except Exception as e:
-            print(f"[{key}] 수집 실패: {e}")
+            print(f"[{key}] 수집 실패: {_err(e)}")
             continue
         first_run = key not in seen_all
         seen = seen_all.setdefault(key, [])
@@ -204,22 +204,26 @@ def warn_inactive(state):
 def run_once():
     config = load_config()
     state = load_state()
-    tg.check_connection()
-    tg.handle_commands(state, config)
     alerts = []
-    check_community(config, state, alerts)
-    check_prices(config, state, alerts)
-    state["last_run"] = datetime.now(KST).isoformat(timespec="seconds")
-    warn_inactive(state)
-    if state.get("paused"):
-        print(f"일시정지 중 — 알림 {len(alerts)}건 생략")
-    else:
-        for a in alerts[:30]:  # 한 번에 너무 많이 보내지 않기
-            tg.send(a)
-            time.sleep(0.5)
-        if len(alerts) > 30:
-            tg.send(f"…외 {len(alerts) - 30}건 더 있음")
-    save_state(state)
+    # 중간에 오류가 나도 기록(명령 처리 위치·본 글)은 꼭 저장 → 같은 /add 가 두 번 처리되는 일 방지
+    try:
+        tg.check_connection()
+        tg.handle_commands(state, config)
+        save_state(state)
+        check_community(config, state, alerts)
+        check_prices(config, state, alerts)
+        state["last_run"] = datetime.now(KST).isoformat(timespec="seconds")
+        warn_inactive(state)
+        if state.get("paused"):
+            print(f"일시정지 중 — 알림 {len(alerts)}건 생략")
+        else:
+            for a in alerts[:30]:  # 한 번에 너무 많이 보내지 않기
+                tg.send(a)
+                time.sleep(0.5)
+            if len(alerts) > 30:
+                tg.send(f"…외 {len(alerts) - 30}건 더 있음")
+    finally:
+        save_state(state)
     print(f"{state['last_run']} 완료: 알림 {len(alerts)}건")
 
 
@@ -231,7 +235,7 @@ if __name__ == "__main__":
             try:
                 run_once()
             except Exception as e:
-                print("오류:", e)
+                print("오류:", _err(e))
             # 기다리는 동안에도 명령어에 빨리 반응하도록 30초마다 확인
             for _ in range(max(1, interval // 30)):
                 time.sleep(30)
@@ -240,6 +244,11 @@ if __name__ == "__main__":
                     tg.handle_commands(st, cf)
                     save_state(st)
                 except Exception as e:
-                    print("명령 처리 오류:", e)
+                    print("명령 처리 오류:", _err(e))
     else:
-        run_once()
+        try:
+            run_once()
+        except Exception as e:
+            # 그대로 두면 traceback 전체가 공개 로그에 찍히므로 가린 메시지만 남기고 실패 처리
+            print("오류:", _err(e))
+            sys.exit(1)

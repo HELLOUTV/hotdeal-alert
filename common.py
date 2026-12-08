@@ -19,6 +19,76 @@ def fetch(url, timeout=20, **kw):
     return r
 
 
+# ── 비밀값 가리기 ──
+_SECRET_PATTERNS = [
+    (re.compile(r"bot\d+:[A-Za-z0-9_-]+"), "bot***"),                # 텔레그램 봇 토큰이 든 URL
+    (re.compile(r"(?i)([?&](?:key|token|api_key|apikey)=)[^&\s'\"]+"), r"\1***"),  # 쿼리스트링 키
+]
+
+
+def scrub(text):
+    """로그에 찍기 전에 토큰·API 키를 *** 로 가림 (모든 실행 환경 공통)."""
+    s = str(text)
+    for pat, rep in _SECRET_PATTERNS:
+        s = pat.sub(rep, s)
+    return s
+
+
+# ── 사용자가 준 URL 안전하게 가져오기 (/add 상품 링크용) ──
+MAX_BYTES = 5 * 1024 * 1024   # 5MB 넘는 응답은 자름 (작은 서버 메모리 보호)
+MAX_REDIRECTS = 5
+
+
+class UnsafeURL(ValueError):
+    pass
+
+
+def check_public_url(url):
+    """http/https 이고, 호스트가 공인 IP로만 풀리는지 확인. 내부망·로컬·클라우드 메타데이터 주소 차단."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise UnsafeURL("http/https 주소만 가능")
+    try:
+        infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        raise UnsafeURL("주소를 찾을 수 없음")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global:
+            raise UnsafeURL("내부망·로컬 주소는 허용 안 함")
+    return url
+
+
+def safe_fetch(url, timeout=20):
+    """리다이렉트를 직접 따라가며 매번 주소를 검사하고, 응답은 MAX_BYTES 까지만 읽음."""
+    from urllib.parse import urljoin
+    for _ in range(MAX_REDIRECTS + 1):
+        check_public_url(url)
+        r = session.get(url, timeout=timeout, allow_redirects=False, stream=True)
+        if r.is_redirect or r.is_permanent_redirect:
+            nxt = r.headers.get("location")
+            r.close()
+            if not nxt:
+                raise UnsafeURL("리다이렉트 주소 없음")
+            url = urljoin(url, nxt)
+            continue
+        r.raise_for_status()
+        chunks, size = [], 0
+        for chunk in r.iter_content(64 * 1024):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size >= MAX_BYTES:
+                break
+        r.close()
+        r._content = b"".join(chunks)[:MAX_BYTES]   # 이후 r.text 로 읽을 수 있게
+        return r
+    raise UnsafeURL("리다이렉트가 너무 많음")
+
+
 # ── 가격 파싱 ──
 _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 

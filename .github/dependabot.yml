@@ -1,0 +1,12 @@
+# 패키지·액션 업데이트를 PR로 알려줌 (보안 패치 포함).
+# PR을 머지하면 커밋이 생기므로 "60일 커밋 없음" 자동 중지도 막아 줌.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
