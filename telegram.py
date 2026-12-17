@@ -69,14 +69,14 @@ MAX_TRACKED = 50          # 추적 상품 상한 (많으면 한 번 실행이 8�
 TG_LIMIT = 4000           # 텔레그램 메시지 최대 4096자
 
 
-def send_long(lines):
-    """줄 목록을 4096자 제한에 맞게 나눠 보냄."""
+def send_long(lines, sep="\n"):
+    """줄(또는 덩어리) 목록을 4096자 제한에 맞게 나눠 보냄. 덩어리 중간에선 안 자름."""
     buf = ""
     for ln in lines:
-        if buf and len(buf) + len(ln) + 1 > TG_LIMIT:
+        if buf and len(buf) + len(ln) + len(sep) > TG_LIMIT:
             send(buf)
             buf = ""
-        buf = (buf + "\n" + ln) if buf else ln[:TG_LIMIT]
+        buf = (buf + sep + ln) if buf else ln[:TG_LIMIT]
     if buf:
         send(buf)
 

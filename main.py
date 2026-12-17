@@ -62,6 +62,7 @@ def save_state(state):
 # ── 1) 커뮤니티 ──
 def check_community(config, state, alerts):
     cc = config.get("community") or {}
+    margin = float((config.get("top_summary") or {}).get("margin", 15))
     if not cc.get("enabled", True):
         return
     seen_all = state.setdefault("seen", {})
@@ -97,11 +98,20 @@ def check_community(config, state, alerts):
             elif not cc.get("alert_without_discount", True):
                 continue
             price = price_from_title(title)
-            tag = f"🔥 {disc:g}% 할인" if disc is not None else "🔔 새 핫딜"
-            alerts.append(
-                f"{tag} · <b>{tg.esc(cat or '기타')}</b> · {tg.esc(p['source'])}\n"
-                f"{tg.esc(title)}\n" + (f"💰 {tg.esc(price)}\n" if price else "") +
-                f"<a href=\"{tg.esc(p['url'])}\">글 보기</a>")
+            big = disc is not None and disc >= th + margin
+            if big:
+                tag = f"💥 <b>{disc:g}% 할인</b>"
+            elif disc is not None:
+                tag = f"🔥 {disc:g}% 할인"
+            else:
+                tag = "🔔 새 핫딜"
+            alerts.append(dict(
+                cat=cat or "기타", disc=disc, top=big,
+                body=(f"{tag} · {tg.esc(p['source'])}\n"
+                      + (f"<b>{tg.esc(title)}</b>" if big else tg.esc(title)) + "\n"
+                      + (f"💰 {tg.esc(price)} · " if price else "")
+                      + f"<a href=\"{tg.esc(p['url'])}\">글 보기</a>"),
+                short=_short(f"<b>{disc:g}%</b>" if disc is not None else "🔔", title, price, p["url"])))
         seen_all[key] = seen[-MAX_SEEN:]
         if first_run:
             print(f"[{key}] 첫 실행: {len(posts)}개 기록만 함")
@@ -128,6 +138,7 @@ def _tracked_items(config, state):
 
 def check_prices(config, state, alerts):
     prices = state.setdefault("prices", {})
+    drops_top = (config.get("top_summary") or {}).get("include_price_drops", True)
     ov = state.get("overrides", {})
     now = time.time()
     for idx, item in enumerate(_tracked_items(config, state), 1):
@@ -172,16 +183,66 @@ def check_prices(config, state, alerts):
         if hit and (last_alert is None or cur < last_alert):
             rec["alerted_price"] = cur
             low = min(past + [cur])
-            alerts.append(
-                f"📉 <b>가격 하락 {disc:g}%</b> · {tg.esc(item.get('category') or '기본')}\n"
-                f"{tg.esc(d['title'])}\n"
-                f"💰 {cur_sym}{fmt(cur)}" +
-                (f"  (기준 {cur_sym}{fmt(ref)})" if ref else "") +
-                (f"\n🎯 목표가 {target:,.0f} 도달" if target and cur <= float(target) else "") +
-                (f"\n📊 기록상 최저가" if cur <= low else "") +
-                f"\n<a href=\"{tg.esc(d['url'])}\">상품 보기</a>")
+            reached = bool(target and cur <= float(target))
+            alerts.append(dict(
+                cat=item.get("category") or "기타", disc=disc, top=bool(drops_top),
+                body=(f"📉 <b>가격 하락 {disc:g}%</b>\n"
+                      f"<b>{tg.esc(d['title'])}</b>\n"
+                      f"💰 {cur_sym}{fmt(cur)}" +
+                      (f"  (기준 {cur_sym}{fmt(ref)})" if ref else "") +
+                      (f"\n🎯 목표가 {target:,.0f} 도달" if reached else "") +
+                      (f"\n📊 기록상 최저가" if cur <= low else "") +
+                      f"\n<a href=\"{tg.esc(d['url'])}\">상품 보기</a>"),
+                short=_short(f"📉<b>{disc:g}%</b>" + (" 🎯" if reached else ""), d["title"],
+                             f"{cur_sym}{fmt(cur)}", d["url"])))
         elif not hit and last_alert is not None and cur > last_alert * 1.05:
             rec.pop("alerted_price", None)  # 가격이 다시 오르면 다음 할인 때 또 알림
+
+
+# ── 3) 알림 보내기: 카테고리별 묶음 + 맨 끝 TOP 요약 ──
+SHORT_TITLE = 40
+
+
+def _short(label, title, price, url):
+    """TOP 요약용 한 줄 (이모지·번호는 보낼 때 붙임)."""
+    t = title if len(title) <= SHORT_TITLE else title[:SHORT_TITLE - 1] + "…"
+    show_price = price and price not in t  # 제목에 가격이 보이면 또 안 붙임
+    return (f"{label} {tg.esc(t)}" + (f" · {tg.esc(price)}" if show_price else "")
+            + f" · <a href=\"{tg.esc(url)}\">보기</a>")
+
+
+def _emoji(cat, config):
+    c = (config.get("categories") or {}).get(cat) or {}
+    return c.get("emoji") or config.get("uncategorized_emoji") or "🏷️"
+
+
+def _rank(a):
+    """할인율 높은 순, 할인율 모르는 글은 뒤로."""
+    return -(a["disc"] if a["disc"] is not None else -1)
+
+
+def send_alerts(alerts, config):
+    order = list((config.get("categories") or {}).keys())
+    groups = {}
+    for a in alerts:
+        groups.setdefault(a["cat"], []).append(a)
+    cats = sorted(groups, key=lambda c: (c == "기타", order.index(c) if c in order else len(order)))
+    for cat in cats:
+        items = sorted(groups[cat], key=_rank)
+        head = f"{_emoji(cat, config)} <b>{tg.esc(cat)}</b> ({len(items)}건)"
+        tg.send_long([head] + [a["body"] for a in items], sep="\n\n")
+        time.sleep(0.5)
+
+    ts = config.get("top_summary") or {}
+    tops = sorted((a for a in alerts if a["top"]), key=_rank)
+    if not ts.get("enabled", True) or not tops or len(alerts) < int(ts.get("min_alerts", 4)):
+        return
+    n = int(ts.get("max_items", 5))
+    lines = ["━━━━━━━━━━", f"⭐ <b>이번 TOP</b> ({min(len(tops), n)}건)"]
+    lines += [f"{i}. {_emoji(a['cat'], config)} {a['short']}" for i, a in enumerate(tops[:n], 1)]
+    if len(tops) > n:
+        lines.append(f"…큰 딜 {len(tops) - n}건 더 (위 카테고리 메시지 참고)")
+    tg.send_long(lines)
 
 
 def warn_inactive(state):
@@ -217,11 +278,7 @@ def run_once():
         if state.get("paused"):
             print(f"일시정지 중 — 알림 {len(alerts)}건 생략")
         else:
-            for a in alerts[:30]:  # 한 번에 너무 많이 보내지 않기
-                tg.send(a)
-                time.sleep(0.5)
-            if len(alerts) > 30:
-                tg.send(f"…외 {len(alerts) - 30}건 더 있음")
+            send_alerts(alerts, config)
     finally:
         save_state(state)
     print(f"{state['last_run']} 완료: 알림 {len(alerts)}건")

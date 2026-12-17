@@ -11,32 +11,50 @@ default_min_discount: 20
 #  - 위에서부터 차례로 검사. exclude 단어가 제목에 있으면 그 카테고리는 건너뛰고 다음으로.
 #  - 영문 키워드는 단어 단위로만 맞춤 (TV ≠ TVING, Monitor ≠ Monitoring)
 # (텔레그램에서 /setcat 게임 25 처럼 기준만 바꿀 수도 있음)
+#  - emoji: 알림에서 카테고리 앞에 붙는 표시 (텔레그램은 글자색을 못 바꿔서 이모지로 구분)
 categories:
   게임:
+    emoji: "🎮"
     keywords: [PS5, 플스, 플레이스테이션, 닌텐도, 스위치, Switch, 엑스박스, Xbox, 스팀, Steam, 게임, 타이틀, 듀얼센스, PlayStation, Nintendo]
     exclude: [게이밍]            # 게이밍 마우스·의자 등은 다른 카테고리로
     min_discount: 20
   PC부품:
+    emoji: "🖥️"
     # '램'은 프로그램·램프에, '파워'는 파워뱅크에 걸려서 더 구체적인 단어로 바꿈
     keywords: [그래픽카드, 지포스, RTX, 라데온, SSD, NVMe, DDR4, DDR5, RAM, CPU, 라이젠, Ryzen, 인텔, 메인보드,
                파워서플라이, PSU, 모니터, GPU, Monitor, 마우스, 키보드, 커세어, Corsair, 로지텍, Logitech, 쿨러]
     exclude: [노트북, Laptop, 파워뱅크, 보조배터리, Power Bank, 모니터링, 앱]
     min_discount: 20
   전자기기:
+    emoji: "📱"
     keywords: [아이폰, 아이패드, 맥북, 에어팟, 애플워치, 갤럭시, 버즈, 노트북, 태블릿, 이어폰, 헤드폰, iPhone, iPad, MacBook, AirPods, Galaxy, Laptop, Headphones,
                파워뱅크, 보조배터리, Power Bank]
     exclude: [백팩, 가방, 파우치, 슬리브, Backpack]
     min_discount: 20
   가전:
+    emoji: "📺"
     keywords: [TV, 로봇청소기, 청소기, 에어프라이어, 냉장고, 세탁기, 건조기, 공기청정기, 다이슨, Dyson]
     exclude: [TV Show, TV Series, 드라마, Blu-ray, 블루레이, DVD]
     min_discount: 20
   생활/식품:
+    emoji: "🛒"
     keywords: [생수, 라면, 커피, 세제, 휴지, 기저귀, 샴푸, 치약]
     min_discount: 20
 
 # 카테고리에 안 걸린 글도 알릴지 (true면 기본 기준 적용)
 alert_uncategorized: false
+# 카테고리 없는 알림(기타)에 붙는 이모지
+uncategorized_emoji: "🏷️"
+
+# ── 알림 묶음 + 맨 끝 TOP 요약 ──
+# 한 번 확인할 때 나온 알림을 카테고리별로 묶어 보내고,
+# 할인이 큰 것만 맨 끝에 한 번 더 짧게 모아 보냄 (마지막 메시지라 잠금화면·채팅 목록에 보임)
+top_summary:
+  enabled: true
+  margin: 15                 # 카테고리 기준 + 이만큼(%p) 이상이면 '큰 딜' (기준 20이면 35% 이상)
+  include_price_drops: true  # 등록 상품 가격 하락(📉)은 할인폭 상관없이 TOP에 넣기
+  min_alerts: 4              # 전체 알림이 이 수 이상일 때만 요약 (적으면 위에서 다 보이니 생략)
+  max_items: 5               # 요약에 넣을 최대 개수 (할인율 높은 순). 카테고리별 묶음에는 전부 나감
 
 # 제목에 이 단어가 있으면 무시
 exclude_keywords: [중고, 렌탈, 품절, 종료, 마감, 리퍼]
