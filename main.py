@@ -245,6 +245,43 @@ def send_alerts(alerts, config):
     tg.send_long(lines)
 
 
+DEMO_DEALS = [  # (카테고리 순번, 할인율, 제목, 가격) — 할인율 None은 할인율 표시 없는 글
+    (0, 48, "[예시] 인기 게임 타이틀 한정판", "29,800원"),
+    (0, 22, "[예시] 무선 컨트롤러", "59,000원"),
+    (0, None, "[예시] 주말 디지털 세일 시작", None),
+    (1, 25, "[예시] NVMe SSD 2TB", "139,000원"),
+]
+
+
+def send_demo(state, config):
+    """/demo 요청이 있으면 가짜 딜로 실제와 같은 모양의 알림을 보냄. 기록(본 글·가격)엔 손대지 않음."""
+    if not state.pop("demo_requested", False):
+        return
+    cats = list((config.get("categories") or {}).keys()) or ["기타"]
+    ov = state.get("overrides", {})
+    margin = float((config.get("top_summary") or {}).get("margin", 15))
+    alerts = []
+    for ci, disc, title, price in DEMO_DEALS:
+        cat = cats[min(ci, len(cats) - 1)]
+        big = disc is not None and disc >= threshold_for(cat, config, ov) + margin
+        tag = (f"💥 <b>{disc:g}% 할인</b>" if big else f"🔥 {disc:g}% 할인") if disc is not None else "🔔 새 핫딜"
+        alerts.append(dict(
+            cat=cat, disc=disc, top=big,
+            body=(f"{tag} · 예시\n" + (f"<b>{tg.esc(title)}</b>" if big else tg.esc(title)) + "\n"
+                  + (f"💰 {tg.esc(price)}" if price else "")).rstrip(),
+            short=_short(f"<b>{disc:g}%</b>" if disc is not None else "🔔", title, price, "https://example.com")))
+    cat = cats[min(1, len(cats) - 1)]
+    alerts.append(dict(
+        cat=cat, disc=31.0, top=True,
+        body="📉 <b>가격 하락 31%</b>\n<b>[예시] 내가 등록한 그래픽카드</b>\n💰 690,000  (기준 1,000,000)\n🎯 목표가 700,000 도달",
+        short=_short("📉<b>31%</b> 🎯", "[예시] 내가 등록한 그래픽카드", "690,000", "https://example.com")))
+    tg.send("🧪 <b>알림 미리보기</b> — 아래는 가짜 딜로 만든 예시예요. 실제 알림도 이렇게 와요.")
+    time.sleep(0.5)
+    # 예시에선 요약 최소 건수와 상관없이 TOP을 꼭 보여줌
+    cfg = dict(config, top_summary=dict(config.get("top_summary") or {}, enabled=True, min_alerts=0))
+    send_alerts(alerts, cfg)
+
+
 def warn_inactive(state):
     """공개 저장소의 예약 실행은 커밋 없이 60일이 지나면 GitHub가 꺼 버림. 50일쯤 한 번 알려줌."""
     ts = os.environ.get("LAST_COMMIT_TS")
@@ -270,6 +307,7 @@ def run_once():
     try:
         tg.check_connection()
         tg.handle_commands(state, config)
+        send_demo(state, config)
         save_state(state)
         check_community(config, state, alerts)
         check_prices(config, state, alerts)
@@ -299,6 +337,7 @@ if __name__ == "__main__":
                 try:
                     st, cf = load_state(), load_config()
                     tg.handle_commands(st, cf)
+                    send_demo(st, cf)
                     save_state(st)
                 except Exception as e:
                     print("명령 처리 오류:", _err(e))
