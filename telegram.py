@@ -18,7 +18,8 @@ HELP = """<b>핫딜 알림봇 명령어</b>
 /setcat 카테고리 퍼센트 — 기준 변경 (예: /setcat 게임 25)
 /setcat 기본 퍼센트 — 기본 기준 변경
 /pause, /resume — 알림 일시정지/재개
-/test — 연결 테스트"""
+/test — 연결 테스트
+/demo — 새 알림 모양 미리보기 (가짜 딜 예시)"""
 
 
 def send(text, preview=False):
@@ -127,6 +128,8 @@ def _run(text, state, config):
         send(HELP)
     elif cmd == "/test":
         send("✅ 연결 정상! 핫딜 감시 중입니다.")
+    elif cmd == "/demo":
+        state["demo_requested"] = True  # 실제 보내기는 main.send_demo (알림 묶음 코드가 거기 있음)
     elif cmd == "/add":
         url = next((a for a in args if a.startswith("http")), None)
         if not url:
